@@ -86,6 +86,42 @@ budget, paired per problem: LiveCodeBench-80 73.8 vs 73.8 (3 / 3 differing probl
 
 The cross-node all-reduce costs only ~7% of a step. Beyond the trunk kernel, the BF16 `lm_head` read on every draft pass is the next cost on two nodes.
 
+### Pruned-vocabulary draft head (S2, 2 drafts)
+
+The profile above made the draft passes' BF16 `lm_head` read the biggest remaining cost after S2. The drafter only proposes tokens and
+the target verifies every one with its own full head, so the drafter can score a short list instead of all 262,144 rows. Its argmax over
+the list is a valid greedy draft and the outputs keep the target's distribution; a token missing from the list just can't be drafted.
+The list is 32,768 tokens: the model's own generations (72 prompts: AtCoder, GSM8K, code edits, agent tasks) ranked first, then filled
+by frequency from ~80 MB of code and docs, plus every control and byte token. It covers 99.0% of held-out generated tokens. Each rank
+multiplies by a contiguous copy of its kept rows (~160 MB per node), scatters into a -inf shard and runs the normal TP gather.
+
+| Draft head | tok/s T=0 | tok/s T=0.6 | accepted length | ms per step |
+|---|---|---|---|---|
+| full | 44.8 | 44.1 | 1.98 / 1.95 | 44.1 |
+| **pruned, 32K** | **54.0** | **52.8** | 1.99 / 1.95 | **36.8** |
+
++20% on S2, +40% on stock with 3 drafts. Quality, pruned vs full head, paired: LiveCodeBench-80 72.5 vs 73.8 (1 / 2 differing problems),
+HumanEval+ high 95.1 vs 94.5, HumanEval+ low 92.7 vs 93.3, MBPP+ low 78.6 vs 79.1 (p=0.83), long context 98.6 vs 99.3; every p ≥ 0.69.
+It's a runtime patch on the fork, outside your scripts: `patch_draft_vocab.py` and the list `draft-vocab-32k.json` in
+[nkavassalis/spark-tuning](https://github.com/nkavassalis/spark-tuning) (`nemochonk/`, `results/nemochonk/`). It should apply on one Spark
+too, untested there. On `E32` the quantized `lm_head` already makes draft passes cheap, so the gain there is probably smaller.
+
+### Prefill, concurrency and long context (S2 + pruned head, TP=2)
+
+| | |
+|---|---|
+| Cold prefill 28K / 57K tokens | ~4,000 / ~3,890 tok/s (stock: 3,716 / 3,651) |
+| Cold prefill ~250K / ~500K / ~740K | ~3,080 / ~2,290 / ~1,740 tok/s |
+| Same prompt re-sent (prefix cache) | 0.41 s at 28K, 0.49 s at 57K |
+| Aggregate, MiMo recipe's `mimobench.py`, 1 / 2 / 4 / 6 streams (effort low) | 50 / 87 / 136 / 170 tok/s |
+
+Prefill slows with length: 250K to 500K is ~2.7× the time. We haven't profiled it; the sparse-attention indexer scoring every earlier
+position during prefill is our guess.
+
+Long-context retrieval (24 planted functions in Python stdlib code, three questions each, effort low, greedy, 32K budget):
+256K 8/8 samples fully correct, **512K 3/8** (three answers never arrived within 32K tokens, two missed only the two-hop question),
+768K 2/2. 960K not run. So we cap our coding agent's window at 256K for now; the server still accepts 1M.
+
 ### Quality (stock, TP=2, card sampling, 32K budget)
 
 | Test | Score |
