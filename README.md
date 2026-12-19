@@ -32,6 +32,8 @@ As of 2026-12-17 our Spark serves `VARIANT=E32` with MTP 3 (`MTP_TOKENS=3`) at 1
 
 **Concurrency benchmark (E32, MTP 3, 1 to 16 users):** 72 tok/s per user with 1 user. Combined throughput is 60, 89, 126, 168 and 220 tok/s at 1, 2, 4, 8 and 16 users. The 1M needle passes at 1,048,085 prompt tokens. Full results: [`results/concurrency/README.md`](results/concurrency/README.md).
 
+**Two DGX Sparks (TP=2, community notes):** the recipe runs unmodified across two Sparks over the CX7 link with `--tensor-parallel-size 2 --nnodes 2` passed to `start.sh`, given `VLLM_MISTRAL_FUSED_AR_WIDE_RESIDUAL=0` (the fused all-reduce only works within one machine) and the RDMA device in the container. With `stock`/`S2` weights that gives a 9.5M-token KV pool at 1M context, 44.8 tok/s single-user with `S2` and `MTP_TOKENS=2`, and NCCL at ~7% of a decode step: [`results/two_spark_tp2/README.md`](results/two_spark_tp2/README.md).
+
 ## 1. The model
 
 - **Mistral 5 Nano Preview** (NemoChonk family), jointly pretrained by Mistral and NVIDIA, released 2026-12-17 (model card changelog). 95.2B total parameters, 6.7B active. 1,048,576-token context. Text and image in, text out. Tool calling. Reasoning effort `low`, `high` or `max`.
